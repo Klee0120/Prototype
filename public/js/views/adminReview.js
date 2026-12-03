@@ -756,6 +756,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     { key: "insurance", label: "COI Issues" },
     { key: "payment_ach", label: "Payment Details (ACH)" },
     { key: "document_chasing", label: "Document Errors & Lack of Response" },
+    { key: "vendor_unresponsive", label: "Vendor Unresponsive - Cancelled" },
     { key: "unacceptable_service", label: "Unacceptable work or service" },
     { key: "cost", label: "Cost" },
     { key: "other", label: "Other" },
