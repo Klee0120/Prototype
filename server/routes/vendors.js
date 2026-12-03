@@ -923,6 +923,56 @@ router.patch("/:id/welcome-email", (req, res) => {
   res.json(updated);
 });
 
+const VENDOR_OUTREACH_MILESTONE_KEYS = ["welcome_email", "first_follow_up", "second_follow_up", "final_follow_up"];
+
+// Vendor Outreach & Engagement -- the other 3 milestones alongside the
+// welcome email above (see db.setVendorOutreachMilestone for why welcome
+// email still has its own route/function instead of going through this
+// one too -- it keeps a real side effect this feature must not disturb,
+// but routing it through the shared function here as well means a
+// client only ever has one endpoint to call for any of the 4 checkboxes).
+router.patch("/:id/outreach-milestone", (req, res) => {
+  const vendor = db.findVendor(req.params.id);
+  if (!vendor) return res.status(404).json({ error: "Vendor not found" });
+  const { milestone, checked } = req.body || {};
+  if (!VENDOR_OUTREACH_MILESTONE_KEYS.includes(milestone)) {
+    return res.status(400).json({ error: `milestone must be one of: ${VENDOR_OUTREACH_MILESTONE_KEYS.join(", ")}` });
+  }
+  const updated = db.setVendorOutreachMilestone(vendor.id, { milestone, checked: Boolean(checked), adminId: req.user.id, adminName: req.user.name });
+  db.addAudit(
+    req.user.id,
+    "VENDOR_REQUEST_UPDATED",
+    `${req.user.name} marked "${db.VENDOR_OUTREACH_MILESTONE_LABELS[milestone]}" ${checked ? "done" : "not done"} for ${vendor.name}`,
+    vendor.id
+  );
+  auditStageChangeIfAny(req, vendor);
+  res.json(updated);
+});
+
+// Manual edits to Last Outreach Date / Last Vendor Response Date / Contact
+// Email Used. Each only logs a history row when it actually changes (see
+// db.updateVendorOutreachFields) -- the response is the same full vendor
+// record every other PATCH here returns.
+router.patch("/:id/outreach-fields", (req, res) => {
+  const vendor = db.findVendor(req.params.id);
+  if (!vendor) return res.status(404).json({ error: "Vendor not found" });
+  const { lastOutreachDate, lastVendorResponseDate, contactEmail } = req.body || {};
+  const updated = db.updateVendorOutreachFields(vendor.id, {
+    lastOutreachDate,
+    lastVendorResponseDate,
+    contactEmail,
+    adminId: req.user.id,
+    adminName: req.user.name,
+  });
+  res.json(updated);
+});
+
+router.get("/:id/outreach-log", (req, res) => {
+  const vendor = db.findVendor(req.params.id);
+  if (!vendor) return res.status(404).json({ error: "Vendor not found" });
+  res.json(db.listVendorOutreachLog(vendor.id));
+});
+
 const ONBOARDING_CASE_KEYS = db.ONBOARDING_CASE_TYPES.map((c) => c.key);
 
 // Collection status per form (Not Requested/Requested/Gathering/Received/

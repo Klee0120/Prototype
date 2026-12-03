@@ -3423,15 +3423,6 @@ h1, h2, h3, h4 {
   flex: none;
 }
 
-.onboarding-welcome-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--muted);
-  margin-top: 10px;
-}
-
 .task-new-form h4 {
   margin-top: 16px;
 }
@@ -3526,18 +3517,73 @@ h1, h2, h3, h4 {
   display: none;
 }
 
-.onboarding-welcome-checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
 .onboarding-approval-flags {
   display: flex;
   gap: 6px;
   margin: 6px 0 0;
+}
+
+.onboarding-outreach-section {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.onboarding-outreach-heading {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.onboarding-outreach-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.onboarding-outreach-milestone-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.onboarding-outreach-flag-banner {
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
+}
+.onboarding-outreach-tracking {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 14px;
+  margin-top: 10px;
+}
+.onboarding-outreach-history-details {
+  margin-top: 10px;
+}
+.onboarding-outreach-history-summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+}
+.onboarding-outreach-history-summary::-webkit-details-marker {
+  display: none;
+}
+.onboarding-outreach-history-entries {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.onboarding-outreach-history-entries li {
+  margin-bottom: 4px;
 }
 
 .onboarding-form-status-select {

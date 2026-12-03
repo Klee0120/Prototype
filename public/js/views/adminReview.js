@@ -705,18 +705,57 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     const { approved, total } = computeApprovalBadge(v, caseSummary);
     return `<span class="badge badge-${approved === total && total > 0 ? "approved" : "draft"}">${approved}/${total} document cases approved</span>`;
   }
-  // A real checkbox (not a one-way "Mark sent" link) -- checking it
-  // records the sent date and bulk-advances the 4 forms that are still
-  // Not Requested; clearing it only removes the date, never reverting a
-  // form's own collection progress (see db.setWelcomeEmailSent).
-  function renderWelcomeEmailLine(v) {
+  // Vendor Outreach & Engagement -- replaces the old standalone "Welcome
+  // Email Sent" checkbox. Milestone checkboxes each record their own date
+  // (checking "Welcome Email Sent" still bulk-advances the 4 forms that
+  // are still Not Requested, same as before -- see db.setWelcomeEmailSent
+  // -- the other 3 are plain dates with no side effect); checking any of
+  // them also touches Last Outreach Date + Contact Email Used (see
+  // db.setVendorOutreachMilestone). Document approval status is never
+  // touched by anything in this section, by design.
+  const VENDOR_OUTREACH_MILESTONES = [
+    { key: "welcome_email", label: "Welcome Email Sent", dateField: "welcomeEmailSentAt" },
+    { key: "first_follow_up", label: "First Follow-Up – No Response", dateField: "outreachFirstFollowUpAt" },
+    { key: "second_follow_up", label: "Second Follow-Up – No Response", dateField: "outreachSecondFollowUpAt" },
+    { key: "final_follow_up", label: "Final Follow-Up – No Response", dateField: "outreachFinalFollowUpAt" },
+  ];
+  function renderVendorOutreachSectionHtml(v) {
     return `
-      <div class="onboarding-welcome-line">
-        <label class="onboarding-welcome-checkbox-label">
-          <input type="checkbox" class="onboarding-welcome-checkbox" ${v.welcomeEmailSentAt ? "checked" : ""} />
-          Welcome Email Sent
-        </label>
-        ${v.welcomeEmailSentAt ? `<span class="wom-desc">sent ${new Date(v.welcomeEmailSentAt).toLocaleDateString()}</span>` : ""}
+      <div class="onboarding-outreach-section">
+        <div class="onboarding-outreach-heading">Vendor Outreach &amp; Engagement</div>
+        <div class="onboarding-outreach-milestones">
+          ${VENDOR_OUTREACH_MILESTONES.map(
+            (m) => `
+            <label class="onboarding-outreach-milestone-label">
+              <input type="checkbox" class="onboarding-outreach-milestone-checkbox" data-milestone="${m.key}" ${v[m.dateField] ? "checked" : ""} />
+              ${escapeHtml(m.label)}
+              ${v[m.dateField] ? `<span class="wom-desc">${new Date(v[m.dateField]).toLocaleDateString()}</span>` : ""}
+            </label>`
+          ).join("")}
+        </div>
+        ${
+          v.outreachFinalFollowUpAt
+            ? `<p class="onboarding-outreach-flag-banner">No response after the final follow-up — consider marking this vendor "Vendor Unresponsive - Cancelled" below.</p>`
+            : ""
+        }
+        <div class="onboarding-outreach-tracking">
+          <label class="onboarding-field">
+            Last Outreach Date
+            <input type="date" class="onboarding-outreach-last-outreach-input" value="${v.lastOutreachDate ? v.lastOutreachDate.slice(0, 10) : ""}" />
+          </label>
+          <label class="onboarding-field">
+            Last Vendor Response Date
+            <input type="date" class="onboarding-outreach-last-response-input" value="${v.lastVendorResponseDate ? v.lastVendorResponseDate.slice(0, 10) : ""}" />
+          </label>
+          <label class="onboarding-field">
+            Contact Email Used
+            <input type="text" class="onboarding-outreach-contact-email-input" placeholder="Email used to reach this vendor" value="${escapeHtml(v.outreachContactEmail || v.email || "")}" />
+          </label>
+        </div>
+        <details class="onboarding-outreach-history-details">
+          <summary class="onboarding-outreach-history-summary">View Communication History</summary>
+          <div class="onboarding-outreach-history-list"></div>
+        </details>
       </div>
       <div class="onboarding-approval-flags">
         <span class="badge badge-${v.onboardingCwApproved ? "approved" : "draft"}">C&amp;W ${v.onboardingCwApproved ? "Approved" : "Pending"}</span>
@@ -724,22 +763,64 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       </div>
     `;
   }
-  function wireWelcomeEmailLine(host, v, onLogged) {
-    const checkbox = host.querySelector(".onboarding-welcome-checkbox");
-    if (!checkbox) return;
-    checkbox.addEventListener("change", async () => {
-      checkbox.disabled = true;
+  function renderOutreachHistoryListHtml(entries) {
+    if (!entries.length) return `<p class="empty-note">No outreach recorded yet.</p>`;
+    return `<ul class="onboarding-outreach-history-entries">
+      ${entries
+        .map(
+          (e) =>
+            `<li>${formatCaseDate(e.occurredAt) || e.occurredAt} — ${escapeHtml(e.milestoneLabel)}${e.contactEmail ? ` (${escapeHtml(e.contactEmail)})` : ""} — <span class="wom-desc">${escapeHtml(e.loggedByName)}</span></li>`
+        )
+        .join("")}
+    </ul>`;
+  }
+  function wireVendorOutreachSection(host, v, onLogged) {
+    host.querySelectorAll(".onboarding-outreach-milestone-checkbox").forEach((checkbox) => {
+      checkbox.addEventListener("change", async () => {
+        const milestone = checkbox.dataset.milestone;
+        checkbox.disabled = true;
+        try {
+          const updated = await api.patch(`/api/admin/vendors/${v.id}/outreach-milestone`, { milestone, checked: checkbox.checked });
+          Object.assign(v, updated);
+          invalidateVendorsCache();
+          await onLogged();
+        } catch (err) {
+          window.alert(err.message);
+          checkbox.checked = !checkbox.checked;
+          checkbox.disabled = false;
+        }
+      });
+    });
+    async function saveOutreachField(payload) {
       try {
-        const updated = await api.patch(`/api/admin/vendors/${v.id}/welcome-email`, { sent: checkbox.checked });
+        const updated = await api.patch(`/api/admin/vendors/${v.id}/outreach-fields`, payload);
         Object.assign(v, updated);
         invalidateVendorsCache();
-        await onLogged();
       } catch (err) {
         window.alert(err.message);
-        checkbox.checked = !checkbox.checked;
-        checkbox.disabled = false;
       }
-    });
+    }
+    const lastOutreachInput = host.querySelector(".onboarding-outreach-last-outreach-input");
+    if (lastOutreachInput) lastOutreachInput.addEventListener("change", () => saveOutreachField({ lastOutreachDate: lastOutreachInput.value || null }));
+    const lastResponseInput = host.querySelector(".onboarding-outreach-last-response-input");
+    if (lastResponseInput) lastResponseInput.addEventListener("change", () => saveOutreachField({ lastVendorResponseDate: lastResponseInput.value || null }));
+    const contactEmailInput = host.querySelector(".onboarding-outreach-contact-email-input");
+    if (contactEmailInput) contactEmailInput.addEventListener("blur", () => saveOutreachField({ contactEmail: contactEmailInput.value.trim() }));
+    const historyDetails = host.querySelector(".onboarding-outreach-history-details");
+    if (historyDetails) {
+      let loaded = false;
+      historyDetails.addEventListener("toggle", async () => {
+        if (!historyDetails.open || loaded) return;
+        loaded = true;
+        const listEl = historyDetails.querySelector(".onboarding-outreach-history-list");
+        try {
+          const entries = await api.get(`/api/admin/vendors/${v.id}/outreach-log`);
+          listEl.innerHTML = renderOutreachHistoryListHtml(entries);
+        } catch (err) {
+          listEl.innerHTML = `<p class="attachments-error">${escapeHtml(err.message)}</p>`;
+        }
+      });
+    }
   }
   const COI_ONLY_STATUS = "Waiting on VPO Waiver";
   const CASE_STATUS_OPTIONS = ["Not started", "Case started", "In review", "Revisions needed", "Approved", "Denied"];
@@ -1612,7 +1693,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       </div>
       <div class="onboarding-row-details" ${onboardingRowDetailsExpanded.has(v.id) ? "" : "hidden"}>
         ${renderDenyPanelHtml(v)}
-        ${renderWelcomeEmailLine(v)}
+        ${renderVendorOutreachSectionHtml(v)}
         ${renderParentCaseHtml(v, caseSummary)}
         <div class="onboarding-cases-heading">
           Forms &amp; individual cases
@@ -1646,7 +1727,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     // wireDenyPanel's deny/reinstate/not-required actions CAN move a
     // vendor to a different section (onboarded, Denied, Not Required), so
     // those still do a full drawVendorOnboarding.
-    wireWelcomeEmailLine(el, v, () => refreshOnboardingRow(v, content, caseTypes));
+    wireVendorOutreachSection(el, v, () => refreshOnboardingRow(v, content, caseTypes));
     wireParentCase(el, v, () => drawVendorOnboarding(content));
     wireDenyPanel(el, v, () => drawVendorOnboarding(content));
 
@@ -2121,7 +2202,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     const caseSummary = caseSummaryFromEntries(entries);
     host.innerHTML = `
       ${renderDenyPanelHtml(v)}
-      ${renderWelcomeEmailLine(v)}
+      ${renderVendorOutreachSectionHtml(v)}
       ${renderParentCaseHtml(v, caseSummary)}
       <div class="onboarding-cases-heading">
         Forms &amp; individual cases
@@ -2135,7 +2216,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       <button type="button" class="btn btn-link vendor-onboarding-history-toggle">Onboarding history (who did what, when)</button>
       <div class="onboarding-history-log" hidden></div>
     `;
-    wireWelcomeEmailLine(host, v, () => renderVendorCasesSection(host, v));
+    wireVendorOutreachSection(host, v, () => renderVendorCasesSection(host, v));
     wireParentCase(host, v, () => renderVendorCasesSection(host, v));
     wireDenyPanel(host, v, () => renderVendorCasesSection(host, v));
     ONBOARDING_CASE_TYPES.forEach((ct) => {

@@ -345,6 +345,29 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_vendor_correspondence_vendor_id ON vendor_correspondence(vendor_id);
 
+  -- Append-only log of Vendor Outreach & Engagement activity -- a milestone
+  -- checkbox toggling on, or a manual edit to Last Outreach Date/Last
+  -- Vendor Response Date/Contact Email Used. Distinct from
+  -- vendor_correspondence above: that captures what a vendor actually said
+  -- (parsed/logged correspondence, with attachments); this captures that
+  -- outreach activity happened at all, even with zero response, which is
+  -- the whole point of this feature ("demonstrate ongoing engagement...
+  -- even when no documentation has been received"). Never updated or
+  -- deleted once written, by design -- "retain previous communication
+  -- records when dates are updated" means a later edit adds a new row,
+  -- it never rewrites this one.
+  CREATE TABLE IF NOT EXISTS vendor_outreach_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vendor_id INTEGER NOT NULL,
+    milestone TEXT NOT NULL,
+    occurred_at TEXT NOT NULL,
+    contact_email TEXT DEFAULT '',
+    logged_by TEXT NOT NULL,
+    logged_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_vendor_outreach_log_vendor_id ON vendor_outreach_log(vendor_id);
+
   -- A review session for one uploaded COI file -- see server/utils/
   -- coiDocumentReview.js. checklist_json is the requirement list frozen at
   -- the moment the review started (the vendor's registered service(s) plus
@@ -2204,6 +2227,24 @@ if (!hasColumn("vendors", "parent_stage")) {
 if (!hasColumn("vendors", "welcome_email_sent_at")) {
   db.exec("ALTER TABLE vendors ADD COLUMN welcome_email_sent_at TEXT");
 }
+// Vendor Outreach & Engagement: welcome_email_sent_at above is milestone #1
+// of 4, kept as-is on purpose (existing dates must survive this feature,
+// and setWelcomeEmailSent's form-status side effect stays tied to it
+// alone) -- these are the other 3, each just a plain timestamp with no
+// side effect of its own. last_outreach_date/last_vendor_response_date are
+// plain YYYY-MM-DD (manually editable, same convention as a case's own
+// expirationDate), auto-touched by a milestone check but never the other
+// way around. outreach_contact_email is a snapshot, not a live read of
+// vendors.email, so a later profile-email change doesn't rewrite history
+// of who was actually being contacted at the time.
+if (!hasColumn("vendors", "outreach_first_follow_up_at")) {
+  db.exec("ALTER TABLE vendors ADD COLUMN outreach_first_follow_up_at TEXT");
+  db.exec("ALTER TABLE vendors ADD COLUMN outreach_second_follow_up_at TEXT");
+  db.exec("ALTER TABLE vendors ADD COLUMN outreach_final_follow_up_at TEXT");
+  db.exec("ALTER TABLE vendors ADD COLUMN last_outreach_date TEXT");
+  db.exec("ALTER TABLE vendors ADD COLUMN last_vendor_response_date TEXT");
+  db.exec("ALTER TABLE vendors ADD COLUMN outreach_contact_email TEXT DEFAULT ''");
+}
 // Collection status per form -- deliberately separate from each case's own
 // approval status (vendor_requests.status), and deliberately its own
 // per-vendor field rather than living on a case row, because it has to
@@ -3096,6 +3137,12 @@ function presentVendorRowBase(v) {
     poNotificationEmail: v.po_notification_email || "",
     parentStage: v.parent_stage || "gathering_forms",
     welcomeEmailSentAt: v.welcome_email_sent_at || null,
+    outreachFirstFollowUpAt: v.outreach_first_follow_up_at || null,
+    outreachSecondFollowUpAt: v.outreach_second_follow_up_at || null,
+    outreachFinalFollowUpAt: v.outreach_final_follow_up_at || null,
+    lastOutreachDate: v.last_outreach_date || null,
+    lastVendorResponseDate: v.last_vendor_response_date || null,
+    outreachContactEmail: v.outreach_contact_email || "",
     coiFormStatus: v.coi_form_status || "not_requested",
     w9FormStatus: v.w9_form_status || "not_requested",
     paymentFormStatus: v.payment_form_status || "not_requested",
@@ -5306,6 +5353,105 @@ function setWelcomeEmailSent(vendorId, sent) {
   }
   syncOnboardingStage(vendorId);
   return findVendor(vendorId);
+}
+
+// Vendor Outreach & Engagement -- see the feature spec's own section
+// names. "Welcome Email Sent" is milestone #1 but keeps running through
+// setWelcomeEmailSent above (its form-status cascade is a real, pre-
+// existing business rule this feature must not disturb); the other 3 are
+// plain dates with no side effect beyond what every milestone shares:
+// touching Last Outreach Date + the contact-email snapshot, and writing
+// exactly one history row for that one action (never a second one for
+// the auto-touched outreach date -- see addVendorOutreachLogEntry's own
+// call sites, there is only ever one per checkbox toggle).
+const VENDOR_OUTREACH_MILESTONE_COLUMNS = {
+  welcome_email: "welcome_email_sent_at",
+  first_follow_up: "outreach_first_follow_up_at",
+  second_follow_up: "outreach_second_follow_up_at",
+  final_follow_up: "outreach_final_follow_up_at",
+};
+const VENDOR_OUTREACH_MILESTONE_LABELS = {
+  welcome_email: "Welcome Email Sent",
+  first_follow_up: "First Follow-Up -- No Response",
+  second_follow_up: "Second Follow-Up -- No Response",
+  final_follow_up: "Final Follow-Up -- No Response",
+  manual_outreach_date: "Last Outreach Date updated",
+  vendor_response: "Vendor Response recorded",
+  contact_email_updated: "Contact Email Used updated",
+};
+
+function addVendorOutreachLogEntry(vendorId, { milestone, occurredAt, contactEmail, adminId, adminName }) {
+  db.prepare(
+    "INSERT INTO vendor_outreach_log (vendor_id, milestone, occurred_at, contact_email, logged_by, logged_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run(Number(vendorId), milestone, occurredAt, contactEmail || "", adminId || "", adminName || "", new Date().toISOString());
+}
+
+function setVendorOutreachMilestone(vendorId, { milestone, checked, adminId, adminName } = {}) {
+  const column = VENDOR_OUTREACH_MILESTONE_COLUMNS[milestone];
+  if (!column) throw new Error(`Unknown outreach milestone: ${milestone}`);
+  if (milestone === "welcome_email") setWelcomeEmailSent(vendorId, checked);
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  if (checked) {
+    const vendor = findVendor(vendorId);
+    if (!vendor) return null;
+    const contactEmail = vendor.outreachContactEmail || vendor.email || "";
+    if (milestone !== "welcome_email") {
+      db.prepare(`UPDATE vendors SET ${column} = ?, updated_at = ? WHERE id = ?`).run(now, now, Number(vendorId));
+    }
+    db.prepare("UPDATE vendors SET last_outreach_date = ?, outreach_contact_email = ?, updated_at = ? WHERE id = ?").run(
+      today,
+      contactEmail,
+      now,
+      Number(vendorId)
+    );
+    addVendorOutreachLogEntry(vendorId, { milestone, occurredAt: today, contactEmail, adminId, adminName });
+  } else if (milestone !== "welcome_email") {
+    db.prepare(`UPDATE vendors SET ${column} = NULL, updated_at = ? WHERE id = ?`).run(now, Number(vendorId));
+  }
+  return findVendor(vendorId);
+}
+
+// Manual edits to the 3 Communication Tracking fields -- each logs its own
+// history row, but only when it actually changes (so re-saving the same
+// value, or saving an unrelated field via the same call, never pads the
+// history with a no-op entry).
+function updateVendorOutreachFields(vendorId, { lastOutreachDate, lastVendorResponseDate, contactEmail, adminId, adminName } = {}) {
+  const existing = findVendor(vendorId);
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  const nextLastOutreach = lastOutreachDate !== undefined ? lastOutreachDate || null : existing.lastOutreachDate;
+  const nextLastResponse = lastVendorResponseDate !== undefined ? lastVendorResponseDate || null : existing.lastVendorResponseDate;
+  const nextContactEmail = contactEmail !== undefined ? (contactEmail || "").trim() : existing.outreachContactEmail;
+  db.prepare(
+    "UPDATE vendors SET last_outreach_date = ?, last_vendor_response_date = ?, outreach_contact_email = ?, updated_at = ? WHERE id = ?"
+  ).run(nextLastOutreach, nextLastResponse, nextContactEmail, now, Number(vendorId));
+  if (lastOutreachDate !== undefined && lastOutreachDate && lastOutreachDate !== existing.lastOutreachDate) {
+    addVendorOutreachLogEntry(vendorId, { milestone: "manual_outreach_date", occurredAt: lastOutreachDate, contactEmail: nextContactEmail, adminId, adminName });
+  }
+  if (lastVendorResponseDate !== undefined && lastVendorResponseDate && lastVendorResponseDate !== existing.lastVendorResponseDate) {
+    addVendorOutreachLogEntry(vendorId, { milestone: "vendor_response", occurredAt: lastVendorResponseDate, contactEmail: nextContactEmail, adminId, adminName });
+  }
+  if (contactEmail !== undefined && nextContactEmail !== (existing.outreachContactEmail || "")) {
+    addVendorOutreachLogEntry(vendorId, { milestone: "contact_email_updated", occurredAt: now.slice(0, 10), contactEmail: nextContactEmail, adminId, adminName });
+  }
+  return findVendor(vendorId);
+}
+
+function listVendorOutreachLog(vendorId) {
+  return db
+    .prepare("SELECT * FROM vendor_outreach_log WHERE vendor_id = ? ORDER BY occurred_at DESC, id DESC")
+    .all(Number(vendorId))
+    .map((r) => ({
+      id: r.id,
+      milestone: r.milestone,
+      milestoneLabel: VENDOR_OUTREACH_MILESTONE_LABELS[r.milestone] || r.milestone,
+      occurredAt: r.occurred_at,
+      contactEmail: r.contact_email || "",
+      loggedBy: r.logged_by,
+      loggedByName: r.logged_by_name,
+      createdAt: r.created_at,
+    }));
 }
 
 // Per-form collection status (Not Requested/Requested/Gathering/Received/
@@ -14280,6 +14426,10 @@ module.exports = {
   VPO_WAIVER_REASONS,
   VPO_WAIVER_STATUSES,
   setWelcomeEmailSent,
+  VENDOR_OUTREACH_MILESTONE_LABELS,
+  setVendorOutreachMilestone,
+  updateVendorOutreachFields,
+  listVendorOutreachLog,
   setVendorFormStatus,
   submitVendorToToyota,
   recordVendorToyotaApproval,
