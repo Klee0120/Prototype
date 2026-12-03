@@ -334,6 +334,13 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
   // closed state has to live outside that render or it would snap back
   // shut after each edit.
   const onboardingRowDetailsExpanded = new Set();
+  // Same reason, one level deeper: each case pill's own "Review notes" and
+  // "Need a VPO Waiver?" <details> re-render on every autosave inside that
+  // same row (status change, checkbox toggle, blur) -- without this, the
+  // dropdown you just opened to check something snaps shut again the
+  // instant you check it, which is what reads as "getting thrown back to
+  // the top" even though the page itself hasn't scrolled.
+  const onboardingCaseDetailsExpanded = new Set(); // "vendorId:caseKey:detailsName" entries currently open
   // Which vendor's full profile page is open (null = showing the directory
   // list instead), and which of its tabs -- a one-shot deep link (from the
   // Onboarding board, or a Priorities follow-up) just sets both and jumps to
@@ -1676,12 +1683,13 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     const keys = Array.isArray(selectedKeys) ? selectedKeys : [];
     return options.filter((o) => keys.includes(o.key)).map((o) => o.label);
   }
-  function renderReviewNotesChecklistHtml(ct, latest) {
+  function renderReviewNotesChecklistHtml(ct, latest, detailsKey) {
     const options = REVIEW_NOTES_OPTIONS[ct.key] || [];
     if (options.length === 0) return "";
     const labels = selectedReviewNoteLabels(ct, latest && latest.reviewNotesSelected);
+    const isOpen = detailsKey && onboardingCaseDetailsExpanded.has(`${detailsKey}:review-notes`);
     return `
-      <details class="onboarding-review-notes-details">
+      <details class="onboarding-review-notes-details" ${isOpen ? "open" : ""}>
         <summary class="onboarding-review-notes-summary">${labels.length ? escapeHtml(labels.join(", ")) : "Review notes · select issues"}</summary>
         <div class="onboarding-review-notes-options">
           ${options
@@ -1803,10 +1811,14 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
                 .join("")}
             </select>
           </label>
-          <label class="onboarding-field">
+          ${
+            isCoi
+              ? `<label class="onboarding-field">
             Expiration date
             <input type="date" class="onboarding-case-expiration-input" value="${effectiveLatest && effectiveLatest.expirationDate ? effectiveLatest.expirationDate.slice(0, 10) : ""}" ${disabledAttr} />
-          </label>
+          </label>`
+              : ""
+          }
         </div>
         ${
           isW9
@@ -1854,7 +1866,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
         `
             : ""
         }
-        ${locked ? "" : renderReviewNotesChecklistHtml(ct, effectiveLatest)}
+        ${locked ? "" : renderReviewNotesChecklistHtml(ct, effectiveLatest, `${v.id}:${ct.key}`)}
         <label class="onboarding-field onboarding-case-notes-field">
           Document-case notes
           <textarea class="onboarding-case-note-input" placeholder="Additional notes for ${escapeHtml(ct.label)}" ${disabledAttr}>${effectiveLatest ? escapeHtml(effectiveLatest.note || "") : ""}</textarea>
@@ -1966,7 +1978,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
         status: statusSelect.value,
         referenceNumber: refInput.value.trim(),
         note: noteInput.value.trim(),
-        expirationDate: expirationInput.value || null,
+        expirationDate: expirationInput ? expirationInput.value || null : (latest && latest.expirationDate) || null,
         reviewNotesSelected: reviewNotesDetails
           ? [...reviewNotesDetails.querySelectorAll('input[type="checkbox"]:checked')].map((c) => c.value)
           : [],
@@ -2014,7 +2026,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     }
 
     statusSelect.addEventListener("change", flushAndRefresh);
-    expirationInput.addEventListener("change", flushAndRefresh);
+    if (expirationInput) expirationInput.addEventListener("change", flushAndRefresh);
     if (w9PrevApprovedCheckbox) w9PrevApprovedCheckbox.addEventListener("change", flushAndRefresh);
     [refInput, noteInput, w9NameInput, w9AddressInput, coiPolicyInput, coiCarrierInput, paymentPhoneInput].forEach((input) => {
       if (!input) return;
@@ -2022,6 +2034,11 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       input.addEventListener("blur", flushAndRefresh);
     });
     if (reviewNotesDetails) {
+      const detailsExpandedKey = `${v.id}:${ct.key}:review-notes`;
+      reviewNotesDetails.addEventListener("toggle", () => {
+        if (reviewNotesDetails.open) onboardingCaseDetailsExpanded.add(detailsExpandedKey);
+        else onboardingCaseDetailsExpanded.delete(detailsExpandedKey);
+      });
       reviewNotesDetails.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
         cb.addEventListener("change", () => {
           const options = REVIEW_NOTES_OPTIONS[ct.key] || [];
