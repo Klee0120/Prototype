@@ -854,6 +854,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       formChecks: v.formChecks,
       onboardingStage: v.onboardingStage,
       deniedReason: v.deniedReason,
+      deniedContactEmails: v.deniedContactEmails,
       parentVendorId: v.parentVendorId,
       ...overrides,
     };
@@ -1358,7 +1359,13 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       return `
         <div class="onboarding-denied-reason onboarding-deny-panel-top">
           ${v.deniedReasonCategory ? `<span class="badge badge-rejected">${escapeHtml(denialReasonLabel(v.deniedReasonCategory))}</span>` : ""}
+          ${v.deniedContactEmails ? `<span class="wom-desc">Contact email(s) used: ${escapeHtml(v.deniedContactEmails)}</span>` : ""}
           <input type="text" class="onboarding-denied-reason-input" placeholder="Note (optional, e.g. which case and why)" value="${escapeHtml(v.deniedReason)}" />
+          ${
+            v.deniedReasonCategory === "vendor_unresponsive"
+              ? `<input type="text" class="onboarding-denied-contact-emails-input" placeholder="Contact email(s) used (comma-separated)" value="${escapeHtml(v.deniedContactEmails)}" />`
+              : ""
+          }
           <button type="button" class="btn btn-link onboarding-denied-reason-save">Save note</button>
           <button type="button" class="btn btn-link onboarding-reinstate-btn">Reinstate vendor</button>
         </div>
@@ -1389,6 +1396,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
               ${VENDOR_DENIAL_REASONS.map((r) => `<option value="${r.key}">${escapeHtml(r.label)}</option>`).join("")}
             </select>
             <input type="text" class="onboarding-deny-detail-input" placeholder="Detail (optional)" />
+            <input type="text" class="onboarding-deny-contact-emails-input" placeholder="Contact email(s) you were using (comma-separated)" hidden />
             <button type="button" class="btn btn-secondary danger-link onboarding-deny-confirm-btn">Confirm denial</button>
           </div>
         </details>
@@ -1407,8 +1415,15 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     if (deniedReasonSave) {
       deniedReasonSave.addEventListener("click", async () => {
         const reasonInput = el.querySelector(".onboarding-denied-reason-input");
+        const contactEmailsInput = el.querySelector(".onboarding-denied-contact-emails-input");
         try {
-          const updated = await api.patch(`/api/admin/vendors/${v.id}`, vendorFullPayload(v, { deniedReason: reasonInput.value.trim() }));
+          const updated = await api.patch(
+            `/api/admin/vendors/${v.id}`,
+            vendorFullPayload(v, {
+              deniedReason: reasonInput.value.trim(),
+              deniedContactEmails: contactEmailsInput ? contactEmailsInput.value.trim() : v.deniedContactEmails,
+            })
+          );
           Object.assign(v, updated);
           invalidateVendorsCache();
         } catch (err) {
@@ -1440,18 +1455,26 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
         }
       });
     }
+    const denyReasonSelect = el.querySelector(".onboarding-deny-reason-select");
+    const denyContactEmailsInput = el.querySelector(".onboarding-deny-contact-emails-input");
+    if (denyReasonSelect && denyContactEmailsInput) {
+      denyReasonSelect.addEventListener("change", () => {
+        denyContactEmailsInput.hidden = denyReasonSelect.value !== "vendor_unresponsive";
+      });
+    }
     const denyConfirmBtn = el.querySelector(".onboarding-deny-confirm-btn");
     if (denyConfirmBtn) {
       denyConfirmBtn.addEventListener("click", async () => {
-        const category = el.querySelector(".onboarding-deny-reason-select").value;
+        const category = denyReasonSelect.value;
         const detail = el.querySelector(".onboarding-deny-detail-input").value.trim();
+        const contactEmails = denyContactEmailsInput && !denyContactEmailsInput.hidden ? denyContactEmailsInput.value.trim() : "";
         if (!category) {
           window.alert("Pick a reason for the denial first.");
           return;
         }
         if (!window.confirm(`Mark ${v.name} denied? This stops technicians from seeing or using this vendor until reinstated. Their cases, remarks, and documents all stay on file.`)) return;
         try {
-          const updated = await api.post(`/api/admin/vendors/${v.id}/deny`, { category, reason: detail });
+          const updated = await api.post(`/api/admin/vendors/${v.id}/deny`, { category, reason: detail, contactEmails });
           Object.assign(v, updated);
           invalidateVendorsCache();
           await onLogged();
@@ -2607,7 +2630,13 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
         ${!v.formChecksComplete || v.poEmailMismatch ? `<span class="badge badge-rejected">Doc checks incomplete</span>` : ""}
         ${!v.phone || !v.email ? `<span class="badge badge-rejected" title="Missing ${!v.phone && !v.email ? "phone and email" : !v.phone ? "phone" : "email"}">Update Profile</span>` : ""}
         ${v.onboardingStage === "in_progress" ? `<span class="badge badge-draft">Onboarding: In Progress</span>` : ""}
-        ${v.onboardingStage === "denied" ? `<span class="badge badge-rejected">Onboarding: Denied</span>` : ""}
+        ${
+          v.onboardingStage === "denied"
+            ? v.deniedReasonCategory === "vendor_unresponsive"
+              ? `<span class="badge badge-rejected" ${v.deniedContactEmails ? `title="Contact email(s) used: ${escapeHtml(v.deniedContactEmails)}"` : ""}>Onboarding: Unresponsive - Cancelled</span>`
+              : `<span class="badge badge-rejected">Onboarding: Denied</span>`
+            : ""
+        }
         ${v.onboardingStage === "not_required" ? `<span class="badge badge-draft">Onboarding: Not Required</span>` : ""}
         ${
           v.vendorRequestCount > 0

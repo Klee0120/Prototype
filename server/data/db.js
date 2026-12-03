@@ -1878,6 +1878,15 @@ if (!hasColumn("vendors", "denied_reason")) {
 if (!hasColumn("vendors", "denied_reason_category")) {
   db.exec("ALTER TABLE vendors ADD COLUMN denied_reason_category TEXT DEFAULT ''");
 }
+// The contact email(s) an admin was actually using when a vendor went
+// unresponsive -- distinct from the vendor's own on-file `email`/`poEmail`,
+// since those may be wrong or outdated (that's often *why* the vendor went
+// unresponsive). Only ever set by denyVendor's "vendor_unresponsive"
+// reason; cleared by the same reinstate/not-required paths that clear
+// denied_reason_category.
+if (!hasColumn("vendors", "denied_contact_emails")) {
+  db.exec("ALTER TABLE vendors ADD COLUMN denied_contact_emails TEXT DEFAULT ''");
+}
 // Lets a vendor's own profile/onboarding history show "who did what, when"
 // inline (addAudit already writes a human-readable sentence naming the
 // actor by name into `details`) without having to cross-reference the
@@ -3071,6 +3080,7 @@ function presentVendorRowBase(v) {
     onboardingStage: v.onboarding_stage,
     deniedReason: v.denied_reason || "",
     deniedReasonCategory: v.denied_reason_category || "",
+    deniedContactEmails: v.denied_contact_emails || "",
     notRequiredReason: v.not_required_reason || "",
     notRequiredAt: v.not_required_at || null,
     preferred: Boolean(v.preferred),
@@ -3517,6 +3527,7 @@ function updateVendor(id, fields) {
       ${VENDOR_FORM_CHECK_FIELDS.map(([, col]) => `${col} = ?`).join(", ")},
       onboarding_stage = ?,
       denied_reason = ?,
+      denied_contact_emails = ?,
       updated_at = ?,
       parent_vendor_id = ?,
       tax_id = ?,
@@ -3563,6 +3574,7 @@ function updateVendor(id, fields) {
     ...VENDOR_FORM_CHECK_FIELDS.map(([key]) => (formChecks[key] ? 1 : 0)),
     ONBOARDING_STAGES.includes(fields.onboardingStage) ? fields.onboardingStage : existing.onboardingStage,
     fields.deniedReason != null ? fields.deniedReason : existing.deniedReason,
+    fields.deniedContactEmails != null ? fields.deniedContactEmails : existing.deniedContactEmails,
     new Date().toISOString(),
     // Preserve-if-omitted, same reasoning as coiMeetsRequiredLimits above --
     // and explicitly settable to null (unlinking from a parent) by passing
@@ -4744,11 +4756,11 @@ const VENDOR_DENIAL_REASON_KEYS = VENDOR_DENIAL_REASONS.map((r) => r.key);
 // Explicit, admin-driven denial -- sticks (see deriveOnboardingStage) until
 // reinstateVendor clears it. Reason/category are shown on the Onboarding
 // board's Denied list next to the vendor's case history.
-function denyVendor(vendorId, { category, reason } = {}) {
+function denyVendor(vendorId, { category, reason, contactEmails } = {}) {
   const cat = VENDOR_DENIAL_REASON_KEYS.includes(category) ? category : "other";
   db.prepare(
-    "UPDATE vendors SET onboarding_stage = 'denied', denied_reason_category = ?, denied_reason = ?, not_required_at = NULL, not_required_reason = '', updated_at = ? WHERE id = ?"
-  ).run(cat, (reason || "").trim(), new Date().toISOString(), Number(vendorId));
+    "UPDATE vendors SET onboarding_stage = 'denied', denied_reason_category = ?, denied_reason = ?, denied_contact_emails = ?, not_required_at = NULL, not_required_reason = '', updated_at = ? WHERE id = ?"
+  ).run(cat, (reason || "").trim(), (contactEmails || "").trim(), new Date().toISOString(), Number(vendorId));
   return findVendor(vendorId);
 }
 
@@ -4762,7 +4774,7 @@ function denyVendor(vendorId, { category, reason } = {}) {
 // doesn't need the pipeline," not a rejection.
 function markVendorNotRequired(vendorId, { reason } = {}) {
   db.prepare(
-    "UPDATE vendors SET onboarding_stage = 'not_required', not_required_at = ?, not_required_reason = ?, denied_reason_category = '', denied_reason = '', updated_at = ? WHERE id = ?"
+    "UPDATE vendors SET onboarding_stage = 'not_required', not_required_at = ?, not_required_reason = ?, denied_reason_category = '', denied_reason = '', denied_contact_emails = '', updated_at = ? WHERE id = ?"
   ).run(new Date().toISOString(), (reason || "").trim(), new Date().toISOString(), Number(vendorId));
   return findVendor(vendorId);
 }
@@ -4773,7 +4785,7 @@ function markVendorNotRequired(vendorId, { reason } = {}) {
 // not_started, or even denied again if a case is itself denied.
 function reinstateVendor(vendorId) {
   db.prepare(
-    "UPDATE vendors SET denied_reason_category = '', denied_reason = '', not_required_at = NULL, not_required_reason = '', updated_at = ? WHERE id = ?"
+    "UPDATE vendors SET denied_reason_category = '', denied_reason = '', denied_contact_emails = '', not_required_at = NULL, not_required_reason = '', updated_at = ? WHERE id = ?"
   ).run(new Date().toISOString(), Number(vendorId));
   syncParentStage(vendorId);
   syncOnboardingStage(vendorId);

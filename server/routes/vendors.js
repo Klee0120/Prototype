@@ -349,17 +349,17 @@ router.post("/:id/notify-expired-docs", async (req, res) => {
 router.post("/:id/deny", (req, res) => {
   const vendor = db.findVendor(req.params.id);
   if (!vendor) return res.status(404).json({ error: "Vendor not found" });
-  const { category, reason } = req.body || {};
+  const { category, reason, contactEmails } = req.body || {};
   const validKeys = db.VENDOR_DENIAL_REASONS.map((r) => r.key);
   if (!validKeys.includes(category)) {
     return res.status(400).json({ error: `category must be one of: ${validKeys.join(", ")}` });
   }
-  const updated = db.denyVendor(vendor.id, { category, reason });
+  const updated = db.denyVendor(vendor.id, { category, reason, contactEmails });
   const label = db.VENDOR_DENIAL_REASONS.find((r) => r.key === category).label;
   db.addAudit(
     req.user.id,
     "VENDOR_ONBOARDING_STAGE_CHANGED",
-    `${req.user.name} marked ${updated.name} denied (${label})${updated.deniedReason ? `: ${updated.deniedReason}` : ""}`,
+    `${req.user.name} marked ${updated.name} denied (${label})${updated.deniedReason ? `: ${updated.deniedReason}` : ""}${updated.deniedContactEmails ? ` [contact used: ${updated.deniedContactEmails}]` : ""}`,
     updated.id
   );
   res.json(updated);
