@@ -791,7 +791,7 @@ test("vendors: explicit denial (cost/service, not just a document case) + reinst
     const res = await server.call("GET", "/api/admin/vendors/denial-reasons", { userId: "ADMIN" });
     assert.equal(res.status, 200);
     const keys = res.body.map((r) => r.key);
-    assert.deepEqual(keys, ["insurance", "payment_ach", "document_chasing", "unacceptable_service", "cost", "other"]);
+    assert.deepEqual(keys, ["insurance", "payment_ach", "document_chasing", "vendor_unresponsive", "unacceptable_service", "cost", "other"]);
   });
 
   await t.test("set up a vendor with all four required cases approved and Toyota's approval recorded (fully onboarded)", async () => {

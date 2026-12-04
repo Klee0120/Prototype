@@ -3619,6 +3619,40 @@ h1, h2, h3, h4 {
   resize: vertical;
 }
 
+.onboarding-case-stage-section {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.onboarding-case-stage-section + .onboarding-case-stage-section {
+  margin-top: 8px;
+}
+.onboarding-case-stage-summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--accent-bg);
+}
+.onboarding-case-stage-summary::-webkit-details-marker {
+  display: none;
+}
+.onboarding-case-stage-summary::before {
+  content: "\25b8";
+  display: inline-block;
+  margin-right: 6px;
+  transition: transform 0.1s ease;
+}
+.onboarding-case-stage-section[open] > .onboarding-case-stage-summary::before {
+  transform: rotate(90deg);
+}
+.onboarding-case-stage-body {
+  padding: 10px 12px;
+}
+
 .onboarding-review-notes-details {
   margin-top: 8px;
   width: 100%;

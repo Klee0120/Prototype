@@ -1866,6 +1866,24 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
   // Still-open cases (gathering/in review/revisions needed/denied) keep
   // editing in place exactly like before -- that's the same submission
   // still being worked, not a new period.
+  // Which of a case pill's 3 stage sections opens by default, matched to
+  // the vendor's own parent-case pipeline (renderParentStagePillHtml) --
+  // "document_review"/"ready_for_toyota"/"submitted_to_toyota"/"approved"
+  // all fold into "approvals" here since none of them change which FIELDS
+  // are relevant, only what happens to the case once those fields are
+  // filled in. An explicit open/close the admin makes (see wireCasePill's
+  // toggle listeners) always overrides this default on the next render --
+  // this is only consulted the first time a section is ever touched.
+  function defaultOpenCaseStage(v) {
+    if (v.parentStage === "gathering_forms") return "gathering";
+    if (v.parentStage === "cases_started") return "cases";
+    return "approvals";
+  }
+  function caseStageOpenState(stageKeyBase, stage, defaultStage) {
+    if (onboardingCaseDetailsExpanded.has(`${stageKeyBase}:${stage}:open`)) return true;
+    if (onboardingCaseDetailsExpanded.has(`${stageKeyBase}:${stage}:closed`)) return false;
+    return stage === defaultStage;
+  }
   function renderCasePillHtml(v, ct, latest, startingNew, forceUnlock) {
     const coiRef = ct.key === "coi" ? coiRequirementLine(v) : "";
     const formStatus = v[FORM_STATUS_KEY_BY_CASE_KEY[ct.key]] || "not_requested";
@@ -1896,87 +1914,113 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
             ? `<p class="onboarding-case-locked-hint">This ${escapeHtml(ct.label)} case is Approved and closed -- a record of this policy/form period. Click "Start new ${escapeHtml(ct.label)} case" above for a renewal or update, or "Edit anyway" to correct a mistake on this record directly.</p>`
             : ""
         }
-        ${coiRef ? `<div class="onboarding-case-coi-ref">${escapeHtml(coiRef)}</div>` : ""}
-        <div class="onboarding-case-grid">
-          <label class="onboarding-field">
-            Form status
-            <select class="onboarding-form-status-select" ${disabledAttr}>
-              ${FORM_STATUS_OPTIONS.map((s) => `<option value="${s}" ${formStatus === s ? "selected" : ""}>${FORM_STATUS_LABELS[s]}</option>`).join("")}
-            </select>
-          </label>
-          <label class="onboarding-field">
-            Case number
-            <input type="text" class="onboarding-case-ref-input" placeholder="Case number" value="${escapeHtml(effectiveLatest ? effectiveLatest.referenceNumber || "" : "")}" ${disabledAttr} />
-          </label>
-          <label class="onboarding-field">
-            Case status
-            <select class="onboarding-case-status-select" ${disabledAttr}>
-              ${statusOptions
-                .map((s) => `<option value="${s}" ${currentStatus ? (currentStatus === s ? "selected" : "") : s === statusOptions[0] ? "selected" : ""}>${s}</option>`)
-                .join("")}
-            </select>
-          </label>
-          ${
-            isCoi
-              ? `<label class="onboarding-field">
-            Expiration date
-            <input type="date" class="onboarding-case-expiration-input" value="${effectiveLatest && effectiveLatest.expirationDate ? effectiveLatest.expirationDate.slice(0, 10) : ""}" ${disabledAttr} />
-          </label>`
-              : ""
-          }
-        </div>
         ${
-          isW9
-            ? `
-          <label class="onboarding-w9-prev-approved-label">
-            <input type="checkbox" class="onboarding-w9-prev-approved-checkbox" ${effectiveLatest && effectiveLatest.w9PreviouslyApproved ? "checked" : ""} ${disabledAttr} />
-            Previously approved in ServiceEdge
-          </label>
-          <div class="onboarding-case-w9-grid">
+          locked
+            ? ""
+            : (() => {
+                const stageKeyBase = `${v.id}:${ct.key}`;
+                const defaultStage = defaultOpenCaseStage(v);
+                const openAttr = (stage) => (caseStageOpenState(stageKeyBase, stage, defaultStage) ? "open" : "");
+                return `
+        <details class="onboarding-case-stage-section" data-stage="gathering" ${openAttr("gathering")}>
+          <summary class="onboarding-case-stage-summary">Gathering Forms</summary>
+          <div class="onboarding-case-stage-body">
+            ${coiRef ? `<div class="onboarding-case-coi-ref">${escapeHtml(coiRef)}</div>` : ""}
             <label class="onboarding-field">
-              Name on W-9
-              <input type="text" class="onboarding-w9-name-input" placeholder="Enter name exactly as shown on the form" value="${escapeHtml(effectiveLatest ? effectiveLatest.w9Name || "" : "")}" ${disabledAttr} />
-            </label>
-            <label class="onboarding-field">
-              Address on W-9
-              <input type="text" class="onboarding-w9-address-input" placeholder="Street, city, state, ZIP" value="${escapeHtml(effectiveLatest ? effectiveLatest.w9Address || "" : "")}" ${disabledAttr} />
+              Form status
+              <select class="onboarding-form-status-select" ${disabledAttr}>
+                ${FORM_STATUS_OPTIONS.map((s) => `<option value="${s}" ${formStatus === s ? "selected" : ""}>${FORM_STATUS_LABELS[s]}</option>`).join("")}
+              </select>
             </label>
           </div>
-        `
-            : ""
-        }
-        ${
-          isCoi
-            ? `
-          <div class="onboarding-case-w9-grid">
-            <label class="onboarding-field">
-              Policy #
-              <input type="text" class="onboarding-coi-policy-input" placeholder="Policy number" value="${escapeHtml(effectiveLatest ? effectiveLatest.coiPolicyNumber || "" : "")}" ${disabledAttr} />
-            </label>
-            <label class="onboarding-field">
-              Carrier
-              <input type="text" class="onboarding-coi-carrier-input" placeholder="Insurance carrier" value="${escapeHtml(effectiveLatest ? effectiveLatest.coiCarrier || "" : "")}" ${disabledAttr} />
-            </label>
+        </details>
+        <details class="onboarding-case-stage-section" data-stage="cases" ${openAttr("cases")}>
+          <summary class="onboarding-case-stage-summary">Cases Started</summary>
+          <div class="onboarding-case-stage-body">
+            <div class="onboarding-case-grid">
+              <label class="onboarding-field">
+                Case number
+                <input type="text" class="onboarding-case-ref-input" placeholder="Case number" value="${escapeHtml(effectiveLatest ? effectiveLatest.referenceNumber || "" : "")}" ${disabledAttr} />
+              </label>
+              <label class="onboarding-field">
+                Case status
+                <select class="onboarding-case-status-select" ${disabledAttr}>
+                  ${statusOptions
+                    .map((s) => `<option value="${s}" ${currentStatus ? (currentStatus === s ? "selected" : "") : s === statusOptions[0] ? "selected" : ""}>${s}</option>`)
+                    .join("")}
+                </select>
+              </label>
+              ${
+                isCoi
+                  ? `<label class="onboarding-field">
+                Expiration date
+                <input type="date" class="onboarding-case-expiration-input" value="${effectiveLatest && effectiveLatest.expirationDate ? effectiveLatest.expirationDate.slice(0, 10) : ""}" ${disabledAttr} />
+              </label>`
+                  : ""
+              }
+            </div>
+            ${
+              isW9
+                ? `
+              <label class="onboarding-w9-prev-approved-label">
+                <input type="checkbox" class="onboarding-w9-prev-approved-checkbox" ${effectiveLatest && effectiveLatest.w9PreviouslyApproved ? "checked" : ""} ${disabledAttr} />
+                Previously approved in ServiceEdge
+              </label>
+              <div class="onboarding-case-w9-grid">
+                <label class="onboarding-field">
+                  Name on W-9
+                  <input type="text" class="onboarding-w9-name-input" placeholder="Enter name exactly as shown on the form" value="${escapeHtml(effectiveLatest ? effectiveLatest.w9Name || "" : "")}" ${disabledAttr} />
+                </label>
+                <label class="onboarding-field">
+                  Address on W-9
+                  <input type="text" class="onboarding-w9-address-input" placeholder="Street, city, state, ZIP" value="${escapeHtml(effectiveLatest ? effectiveLatest.w9Address || "" : "")}" ${disabledAttr} />
+                </label>
+              </div>
+            `
+                : ""
+            }
+            ${
+              isCoi
+                ? `
+              <div class="onboarding-case-w9-grid">
+                <label class="onboarding-field">
+                  Policy #
+                  <input type="text" class="onboarding-coi-policy-input" placeholder="Policy number" value="${escapeHtml(effectiveLatest ? effectiveLatest.coiPolicyNumber || "" : "")}" ${disabledAttr} />
+                </label>
+                <label class="onboarding-field">
+                  Carrier
+                  <input type="text" class="onboarding-coi-carrier-input" placeholder="Insurance carrier" value="${escapeHtml(effectiveLatest ? effectiveLatest.coiCarrier || "" : "")}" ${disabledAttr} />
+                </label>
+              </div>
+            `
+                : ""
+            }
+            ${
+              isPayment
+                ? `
+              <label class="onboarding-field">
+                Payment contact phone
+                <input type="text" class="onboarding-payment-phone-input" placeholder="Phone number to verify banking details" value="${escapeHtml(effectiveLatest && effectiveLatest.paymentContactPhone ? effectiveLatest.paymentContactPhone : v.phone || "")}" ${disabledAttr} />
+              </label>
+            `
+                : ""
+            }
           </div>
-        `
-            : ""
+        </details>
+        <details class="onboarding-case-stage-section" data-stage="approvals" ${openAttr("approvals")}>
+          <summary class="onboarding-case-stage-summary">Approvals</summary>
+          <div class="onboarding-case-stage-body">
+            ${renderReviewNotesChecklistHtml(ct, effectiveLatest, `${v.id}:${ct.key}`)}
+            <label class="onboarding-field onboarding-case-notes-field">
+              Document-case notes
+              <textarea class="onboarding-case-note-input" placeholder="Additional notes for ${escapeHtml(ct.label)}" ${disabledAttr}>${effectiveLatest ? escapeHtml(effectiveLatest.note || "") : ""}</textarea>
+            </label>
+            ${ct.key === "coi" && currentStatus.trim() === COI_ONLY_STATUS ? renderVpoWaiverPanelHtml(effectiveLatest) : ""}
+          </div>
+        </details>
+      `;
+              })()
         }
-        ${
-          isPayment
-            ? `
-          <label class="onboarding-field">
-            Payment contact phone
-            <input type="text" class="onboarding-payment-phone-input" placeholder="Phone number to verify banking details" value="${escapeHtml(effectiveLatest && effectiveLatest.paymentContactPhone ? effectiveLatest.paymentContactPhone : v.phone || "")}" ${disabledAttr} />
-          </label>
-        `
-            : ""
-        }
-        ${locked ? "" : renderReviewNotesChecklistHtml(ct, effectiveLatest, `${v.id}:${ct.key}`)}
-        <label class="onboarding-field onboarding-case-notes-field">
-          Document-case notes
-          <textarea class="onboarding-case-note-input" placeholder="Additional notes for ${escapeHtml(ct.label)}" ${disabledAttr}>${effectiveLatest ? escapeHtml(effectiveLatest.note || "") : ""}</textarea>
-        </label>
-        ${ct.key === "coi" && currentStatus.trim() === COI_ONLY_STATUS ? renderVpoWaiverPanelHtml(effectiveLatest) : ""}
       </div>
     `;
   }
@@ -2033,6 +2077,22 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
 
     let editingId = startingNew ? null : latest ? latest.id : null;
     let saveTimer = null;
+
+    const stageKeyBase = `${v.id}:${ct.key}`;
+    caseEl.querySelectorAll(".onboarding-case-stage-section").forEach((stageEl) => {
+      const stage = stageEl.dataset.stage;
+      stageEl.addEventListener("toggle", () => {
+        const openKey = `${stageKeyBase}:${stage}:open`;
+        const closedKey = `${stageKeyBase}:${stage}:closed`;
+        if (stageEl.open) {
+          onboardingCaseDetailsExpanded.add(openKey);
+          onboardingCaseDetailsExpanded.delete(closedKey);
+        } else {
+          onboardingCaseDetailsExpanded.add(closedKey);
+          onboardingCaseDetailsExpanded.delete(openKey);
+        }
+      });
+    });
 
     const statusSelect = caseEl.querySelector(".onboarding-case-status-select");
     const refInput = caseEl.querySelector(".onboarding-case-ref-input");
