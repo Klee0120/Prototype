@@ -953,7 +953,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     return [
       `Subject: Onboarding Documentation Needed – ${v.name}`,
       "",
-      `Hi ${name}, please confirm the billing entity and remit-to address for [site(s) or invoice number(s)]. If more than one profile applies, please specify which sites or invoices correspond to each.`,
+      `Hi ${name}, to complete ${v.name}'s onboarding on the Toyota account, please provide the information and documents below.`,
       "",
       "PLEASE CONFIRM",
       "[ ] PO Notification Email — The email address where purchase orders should be sent.",
