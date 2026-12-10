@@ -901,6 +901,171 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     return lines.join("; ");
   }
 
+  // The full per-service COI breakdown (every coverage type, not just the
+  // 4 coiRequirementLine shows inline) for the plain-text onboarding
+  // request below -- same COI_MATRIX_BY_LABEL data, same field names as
+  // every other coverage-limit display in this app, just spelled out in
+  // full since this text goes straight to the vendor.
+  const COI_LIMIT_ROWS = [
+    ["glOcc", "General Liability — per occurrence"],
+    ["glAgg", "General Liability — aggregate"],
+    ["auto", "Auto Liability"],
+    ["wc", "Workers' Compensation"],
+    ["exs", "Excess Liability"],
+    ["eAndO", "E&O / Professional Liability"],
+    ["pol", "Pollution Liability"],
+    ["crime", "Crime"],
+    ["productsComplOpAgg", "Products & Completed Operations — aggregate"],
+  ];
+  function buildCoiRequirementsText(v) {
+    const services = splitServices(v.services);
+    if (services.length === 0) {
+      return "This vendor has no service category on file yet -- please confirm which category applies and reference the Toyota COI Matrix for the minimum coverage limits.";
+    }
+    const blocks = services.map((service) => {
+      const entry = COI_MATRIX_BY_LABEL[service];
+      if (!entry) return `${service}: not found in the Toyota COI Matrix -- please confirm the correct category.`;
+      const lines = COI_LIMIT_ROWS.map(([key, label]) => {
+        const value = entry.requirements[key];
+        return `  ${label}: ${value && value !== "-" ? value : "—"}`;
+      });
+      return `${service}:\n${lines.join("\n")}`;
+    });
+    return [
+      "The following minimum coverage limits apply based on this vendor's registered service(s):",
+      "",
+      blocks.join("\n\n"),
+      "",
+      "A dash indicates the Toyota matrix does not list a minimum for that coverage.",
+    ].join("\n");
+  }
+
+  // The exact, copyable email to send a vendor to kick off onboarding --
+  // same content as the Vendor Onboarding Request template, but with the
+  // contact name filled in (if given) and this specific vendor's own COI
+  // requirements spelled out instead of a generic "reference the matrix"
+  // line, since we already know this vendor's registered service(s).
+  // Checkboxes are plain "[ ]" (not a Unicode box) so the vendor can type
+  // an "x" into them directly when replying in a plain-text email.
+  function buildVendorOnboardingRequestText(v, contactName) {
+    const name = (contactName || "").trim() || "[name]";
+    const adminName = (state.user && state.user.name) || "[Name]";
+    return [
+      `Subject: Vendor Onboarding Request — ${v.name}`,
+      "",
+      `Hi ${name}, please confirm the billing entity and remit-to address for [site(s) or invoice number(s)]. If more than one profile applies, please specify which sites or invoices correspond to each.`,
+      "",
+      "PLEASE CONFIRM",
+      "[ ] PO Notification Email — The email address where purchase orders should be sent.",
+      "[ ] Payment Verification Contact — Name, direct phone number, and extension (if applicable) for someone who can verbally verify banking or payment details if ServiceEdge calls.",
+      "",
+      "DOCUMENTS TO PROVIDE",
+      "[ ] W-9 — Signed and dated on the October 2018 or March 2024 revision.",
+      "[ ] ACH Bank Letter — On bank letterhead, confirming the banking information for the applicable billing entity.",
+      "[ ] Blank Invoice — Showing the company name and address as listed on the W-9, a contact name and phone number, and the remit-to address if different.",
+      "[ ] Certificate of Insurance (COI) — An updated ACORD 25 (2016/03). If a prior certificate is attached, please use it for reference.",
+      "",
+      buildCoiRequirementsText(v),
+      "",
+      "Required COI Wording — copy exactly into the Description of Operations box:",
+      `"C&W Facility Services, Inc. d/b/a C&W Services, Toyota Motor Sales, U.S.A., Inc., its subsidiaries and affiliated corporations are additional insureds (except Workers' Compensation) as required by written contract/agreement."`,
+      "",
+      "Certificate Holder — copy exactly into the Holder box:",
+      "C&W Facility Services, Inc. d/b/a C&W Services",
+      "117 Kendrick Street, Suite 250, Needham, MA 02494",
+      "",
+      "Annual Supplier Maintenance Fee — after onboarding is complete, Avetta will issue a required annual fee invoice based on the services provided. This fee supports ongoing supplier compliance with Cushman & Wakefield and C&W Services.",
+      "",
+      "COI DETAILS AND COVERAGE WAIVER",
+      "",
+      "Auto Liability Checkbox Requirements",
+      "The Auto Liability section of the certificate must show one of the following combinations:",
+      "- Any Auto — if checked, no other boxes are needed.",
+      "- Owned Autos Only, Scheduled Autos, Hired Autos Only, and Non-Owned Autos Only.",
+      "- Scheduled Autos, Hired Autos Only, and Non-Owned Autos Only.",
+      "- Owned Autos Only, Hired Autos Only, and Non-Owned Autos Only.",
+      "- Hired Autos Only and Non-Owned Autos Only — this combination requires email confirmation that the vendor has no company-owned or scheduled vehicles.",
+      "",
+      "If You Cannot Meet a COI Requirement",
+      "For each requirement you cannot meet, please provide the coverage type, the required limit, and the limit you currently carry (if any). This applies to any required coverage, including Crime, Pollution Liability, and E&O where applicable.",
+      "",
+      "VPO Waiver Request",
+      "Please select the reason that best applies to each unmet requirement:",
+      "A. This coverage does not apply to the services your company provides.",
+      "B. Your insurance carrier does not offer this coverage, or the required limit, for your type of operations.",
+      "C. Obtaining the required coverage, or increasing your limit, would be cost-prohibitive given your company's size or scope of work.",
+      "D. Other — please provide a brief explanation.",
+      "",
+      "Please reply with A, B, C, or D for each unmet requirement. If you select D, include a brief explanation. Once we have your reply, we will submit the VPO waiver request for internal review.",
+      "",
+      "Thank you,",
+      `${adminName} | C&W Services`,
+    ].join("\n");
+  }
+
+  // Opened from the "Start Onboarding" button -- lets the admin fill in
+  // the vendor contact's name (optional; falls back to "[name]") and get
+  // the exact, ready-to-send email in one box, computed from this
+  // specific vendor's own registered service(s). "Start Onboarding"
+  // inside the modal is the same action the button used to fire directly
+  // -- this just interposes the copyable text in front of it.
+  function openOnboardingRequestModal(v, onStart) {
+    const { body } = openModal({
+      title: `Onboard ${v.name}`,
+      size: "large",
+      bodyHtml: `
+        <label class="onboarding-field">
+          Contact name (optional)
+          <input type="text" class="onboarding-request-contact-input" placeholder="e.g. Jane Smith" />
+        </label>
+        <label class="onboarding-field" style="margin-top: 10px;">
+          Email to send the vendor — copy and paste into your email client
+          <textarea class="onboarding-request-text" rows="18" readonly style="font-family: monospace; font-size: 12px; white-space: pre-wrap;"></textarea>
+        </label>
+        <div class="modal-form-actions">
+          <button type="button" class="btn btn-secondary onboarding-request-copy-btn">Copy to Clipboard</button>
+          <span class="save-message onboarding-request-copy-message"></span>
+        </div>
+        <div class="modal-form-actions">
+          <button type="button" class="btn btn-primary onboarding-request-start-btn">Start Onboarding</button>
+          <button type="button" class="btn btn-secondary onboarding-request-cancel-btn">Cancel</button>
+        </div>
+      `,
+    });
+    const contactInput = body.querySelector(".onboarding-request-contact-input");
+    const textArea = body.querySelector(".onboarding-request-text");
+    const copyMsg = body.querySelector(".onboarding-request-copy-message");
+    function refreshText() {
+      textArea.value = buildVendorOnboardingRequestText(v, contactInput.value);
+    }
+    refreshText();
+    contactInput.addEventListener("input", () => {
+      copyMsg.textContent = "";
+      refreshText();
+    });
+    body.querySelector(".onboarding-request-copy-btn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(textArea.value);
+        copyMsg.textContent = "Copied!";
+      } catch (err) {
+        textArea.select();
+        copyMsg.textContent = "Couldn't access the clipboard -- text is selected, press Ctrl/Cmd+C to copy.";
+      }
+    });
+    body.querySelector(".onboarding-request-cancel-btn").addEventListener("click", closeModal);
+    body.querySelector(".onboarding-request-start-btn").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await onStart();
+        closeModal();
+      } catch (err) {
+        window.alert(err.message);
+        btn.disabled = false;
+      }
+    });
+  }
+
   // updateVendor rewrites the whole record, not just the fields being
   // changed here -- carry every other field through unchanged (same
   // "don't accidentally blank the rest of the record" lesson as the
@@ -1098,14 +1263,12 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
             <button class="btn btn-primary onboarding-start-btn" type="button">Start Onboarding</button>
           </div>
         `;
-        row.querySelector(".onboarding-start-btn").addEventListener("click", async () => {
-          try {
+        row.querySelector(".onboarding-start-btn").addEventListener("click", () => {
+          openOnboardingRequestModal(v, async () => {
             await api.patch(`/api/admin/vendors/${v.id}/welcome-email`, { sent: true });
             invalidateVendorsCache();
             await drawVendorOnboarding(content);
-          } catch (err) {
-            window.alert(err.message);
-          }
+          });
         });
         startResults.appendChild(row);
       });
