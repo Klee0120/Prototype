@@ -947,24 +947,24 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
   // line, since we already know this vendor's registered service(s).
   // Checkboxes are plain "[ ]" (not a Unicode box) so the vendor can type
   // an "x" into them directly when replying in a plain-text email.
-  function buildVendorOnboardingRequestText(v, contactName) {
-    const name = (contactName || "").trim() || "[name]";
+  function buildVendorOnboardingRequestText(v) {
     const adminName = (state.user && state.user.name) || "[Name]";
     return [
-      `Subject: Onboarding Documentation Needed – ${v.name}`,
+      `Subject: Action Required: Vendor Onboarding Documents – ${v.name}`,
       "",
-      `Hi ${name}, to complete ${v.name}'s onboarding on the Toyota account, please provide the information and documents below.`,
+      `Body: Hi, to complete ${v.name}'s onboarding on the Toyota account, please provide the information and documents below.`,
       "",
       "PLEASE CONFIRM",
-      "[ ] PO Notification Email — The email address where purchase orders should be sent.",
-      "[ ] Payment Verification Contact — Name, direct phone number, and extension (if applicable) for someone who can verbally verify banking or payment details if ServiceEdge calls.",
+      "[] PO Notification Email — The email address where purchase orders should be sent.",
+      "[] Payment Verification Contact — Name, direct phone number, and extension (if applicable) for someone who can verbally verify banking or payment details if ServiceEdge calls.",
       "",
       "DOCUMENTS TO PROVIDE",
-      "[ ] W-9 — Signed and dated on the October 2018 or March 2024 revision.",
-      "[ ] ACH Bank Letter — On bank letterhead, confirming the banking information for the applicable billing entity.",
-      "[ ] Blank Invoice — Showing the company name and address as listed on the W-9, a contact name and phone number, and the remit-to address if different.",
-      "[ ] Certificate of Insurance (COI) — An updated ACORD 25 (2016/03). If a prior certificate is attached, please use it for reference.",
+      "[] W-9 — Signed and dated: October 2018 or March 2024 revision.",
+      "[] ACH Bank Letter — On bank letterhead, confirming the banking information for the applicable billing entity.",
+      "[] Blank Invoice — Showing the company name and address as listed on the W-9, a contact name and phone number, and the remit-to address if different.",
+      "[] Certificate of Insurance (COI) — An updated ACORD 25 (2016/03). If a prior certificate is attached, please use it for reference.",
       "",
+      "COI DETAILS",
       buildCoiRequirementsText(v),
       "",
       "Required COI Wording — copy exactly into the Description of Operations box:",
@@ -974,17 +974,14 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       "C&W Facility Services, Inc. d/b/a C&W Services",
       "117 Kendrick Street, Suite 250, Needham, MA 02494",
       "",
-      "Annual Supplier Maintenance Fee — after onboarding is complete, Avetta will issue a required annual fee invoice based on the services provided. This fee supports ongoing supplier compliance with Cushman & Wakefield and C&W Services.",
+      "Auto Liability Check Box Requirements: Under the Auto Liability one of the following must be met:",
+      "1. Any Auto is checked (if checked, overrides all other check boxes and no further check box combinations are needed)",
+      "2. All 4 Auto check boxes are checked (Owned Autos Only, Scheduled Autos, Hired Autos Only, Non-Owned Autos Only)",
+      "3. Scheduled Autos, Hired Autos AND Non-Owned Autos checked ONLY",
+      "4. Owned Autos, Hired Autos, Non-Owned Autos checked ONLY",
+      "5. Hired Autos and Non-Owned Autos Only (Can only be accepted after confirming with the supplier that there are No company owned or scheduled vehicles) - Email confirmation.",
       "",
-      "COI DETAILS AND COVERAGE WAIVER",
-      "",
-      "Auto Liability Checkbox Requirements",
-      "The Auto Liability section of the certificate must show one of the following combinations:",
-      "- Any Auto — if checked, no other boxes are needed.",
-      "- Owned Autos Only, Scheduled Autos, Hired Autos Only, and Non-Owned Autos Only.",
-      "- Scheduled Autos, Hired Autos Only, and Non-Owned Autos Only.",
-      "- Owned Autos Only, Hired Autos Only, and Non-Owned Autos Only.",
-      "- Hired Autos Only and Non-Owned Autos Only — this combination requires email confirmation that the vendor has no company-owned or scheduled vehicles.",
+      "COVERAGE WAIVER",
       "",
       "If You Cannot Meet a COI Requirement",
       "For each requirement you cannot meet, please provide the coverage type, the required limit, and the limit you currently carry (if any). This applies to any required coverage, including Crime, Pollution Liability, and E&O where applicable.",
@@ -998,27 +995,25 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
       "",
       "Please reply with A, B, C, or D for each unmet requirement. If you select D, include a brief explanation. Once we have your reply, we will submit the VPO waiver request for internal review.",
       "",
+      "AVETTA FEE",
+      "Annual Supplier Maintenance Fee — after onboarding is complete, Avetta will issue a required annual fee invoice based on the services provided. This fee supports ongoing supplier compliance with Cushman & Wakefield and C&W Services.",
+      "",
       "Thank you,",
       `${adminName} | C&W Services`,
     ].join("\n");
   }
 
-  // Opened from the "Start Onboarding" button -- lets the admin fill in
-  // the vendor contact's name (optional; falls back to "[name]") and get
-  // the exact, ready-to-send email in one box, computed from this
-  // specific vendor's own registered service(s). "Start Onboarding"
-  // inside the modal is the same action the button used to fire directly
-  // -- this just interposes the copyable text in front of it.
+  // Opened from the "Start Onboarding" button -- the exact, ready-to-send
+  // email in one box, computed from this specific vendor's own
+  // registered service(s). "Start Onboarding" inside the modal is the
+  // same action the button used to fire directly -- this just interposes
+  // the copyable text in front of it.
   function openOnboardingRequestModal(v, onStart) {
     const { body } = openModal({
       title: `Onboard ${v.name}`,
       size: "large",
       bodyHtml: `
         <label class="onboarding-field">
-          Contact name (optional)
-          <input type="text" class="onboarding-request-contact-input" placeholder="e.g. Jane Smith" />
-        </label>
-        <label class="onboarding-field" style="margin-top: 10px;">
           Email to send the vendor — copy and paste into your email client
           <textarea class="onboarding-request-text" rows="18" readonly style="font-family: monospace; font-size: 12px; white-space: pre-wrap;"></textarea>
         </label>
@@ -1032,17 +1027,9 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
         </div>
       `,
     });
-    const contactInput = body.querySelector(".onboarding-request-contact-input");
     const textArea = body.querySelector(".onboarding-request-text");
     const copyMsg = body.querySelector(".onboarding-request-copy-message");
-    function refreshText() {
-      textArea.value = buildVendorOnboardingRequestText(v, contactInput.value);
-    }
-    refreshText();
-    contactInput.addEventListener("input", () => {
-      copyMsg.textContent = "";
-      refreshText();
-    });
+    textArea.value = buildVendorOnboardingRequestText(v);
     body.querySelector(".onboarding-request-copy-btn").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(textArea.value);
