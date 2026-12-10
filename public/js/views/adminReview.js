@@ -951,7 +951,7 @@ export async function renderAdminReview(container, navHost, topbarHost, subtabHo
     const name = (contactName || "").trim() || "[name]";
     const adminName = (state.user && state.user.name) || "[Name]";
     return [
-      `Subject: Vendor Onboarding Request — ${v.name}`,
+      `Subject: Onboarding Documentation Needed – ${v.name}`,
       "",
       `Hi ${name}, please confirm the billing entity and remit-to address for [site(s) or invoice number(s)]. If more than one profile applies, please specify which sites or invoices correspond to each.`,
       "",
