@@ -8454,6 +8454,60 @@ function syncWomsFromSheetRows(rows, columns) {
     }
 
     if ((existing.status === "pending" || existing.status === "requested") && realCode) {
+      // The real WOM # the sheet just assigned may already belong to a
+      // different row in this table (entered by hand, synced from another
+      // Smartsheet row, or a duplicate/split line Toyota issued one WOM #
+      // for) -- renaming straight into that code would hit woms.code's
+      // UNIQUE constraint. Merge this pending placeholder into the
+      // existing record instead, the same way the brand-new-row branch
+      // above merges into a collision rather than erroring on one.
+      const collision = findWom(realCode);
+      if (collision && collision.code !== existing.code) {
+        const fields = diffFields(collision, {
+          estimatedPrice,
+          appliedPrice,
+          maximoNumber,
+          subsidiaryCode,
+          matchedLocationCode,
+          ...breakdown,
+          ...sourceFields,
+        });
+        db.prepare(
+          `UPDATE woms SET estimated_price = ?, applied_price = ?, maximo_number = ?, subsidiary_code = ?,
+           location_code = COALESCE(location_code, ?), ${breakdownSetSql}, ${sourceSetSql}, vendor_id = COALESCE(vendor_id, ?), date_requested = ?,
+           smartsheet_raw_data = ?, smartsheet_synced_at = ?,
+           smartsheet_row_number = ?, smartsheet_row_id = COALESCE(smartsheet_row_id, ?) WHERE code = ?`
+        ).run(
+          estimatedPrice,
+          appliedPrice,
+          maximoNumber,
+          subsidiaryCode,
+          matchedLocationCode,
+          ...breakdownParams,
+          ...sourceParams,
+          matchedVendorId,
+          dateRequestedValue,
+          rawData,
+          stamp,
+          rowNumber,
+          rowId,
+          realCode
+        );
+        fields.push(...applyWomSourceEvidence(realCode, collision, sourceWorkCompleted, billingFields, invoiceNumber, batchNumber));
+        // The placeholder is superseded -- move anything pointed at it onto
+        // the real record rather than leaving it orphaned, then drop it
+        // (nothing can bill against "pending"/"requested", so it never had
+        // allocations to carry over).
+        db.prepare("UPDATE tasks SET related_wom_code = ? WHERE related_wom_code = ?").run(realCode, existing.code);
+        db.prepare("DELETE FROM wom_status_history WHERE wom_code = ?").run(existing.code);
+        deleteWom(existing.code, { force: true });
+        if (fields.length > 0) {
+          updated++;
+          changedWoms.push({ code: realCode, description: collision.description, fields });
+        }
+        checkWomLifecycleAutoSteps(realCode);
+        continue;
+      }
       const promotedStatus = "open";
       db.prepare(
         `UPDATE woms SET code = ?, status = ?, estimated_price = ?, applied_price = ?, maximo_number = ?,
